@@ -1,152 +1,79 @@
-# SPECIFICHE PROGETTO — EV CHARGING & BMS SIMULATOR SU STM32F3DISCOVERY
+# ⚡ EV Charging & BMS Simulator
 
-## TITOLO
+![STM32](https://img.shields.io/badge/Hardware-STM32F3Discovery-blue.svg)
+![RTOS](https://img.shields.io/badge/OS-FreeRTOS-green.svg)
+![Protocol](https://img.shields.io/badge/Protocol-CAN%20%7C%20UDS-orange.svg)
 
-Simulatore di rete ECU Charging (BMS, OBC, Thermal) con protocollo CAN e diagnostica UDS
-su STM32F3Discovery usando FreeRTOS e HAL.
+**EV Charging Simulator** is an embedded software project that simulates a complete Electric Vehicle charging network on a single microcontroller. It is designed to showcase automotive software architecture, real-time operating systems (RTOS), and industry-standard diagnostic protocols.
 
-## OBIETTIVO
+This project was built to demonstrate proficiency in embedded systems and automotive protocols, specifically targeting Service Engineering and Diagnostics domains (like those at Tesla).
 
-Simulare la rete di centraline di ricarica di un veicolo elettrico (EV)
-comunicanti tramite bus CAN in modalità loopback, con supporto al
-protocollo diagnostico UDS (ISO 14229) per l'analisi di dati e guasti (DTC).
+---
 
-## HARDWARE UTILIZZATO
+## 🚗 Project Overview
 
-- Scheda: STM32F3Discovery (MCU: STM32F303VCT6)
-- Periferica CAN in modalità Loopback (nessun componente esterno)
-- USART2 per output di debug su PC a 115200 baud
-- 4 LED integrati: PE11 verde, PE10 arancione, PE9 rosso, PE8 blu
+Modern Electric Vehicles rely on complex networks of Electronic Control Units (ECUs) to manage charging and battery health. This project simulates three critical ECUs communicating over a Controller Area Network (CAN):
 
-## ARCHITETTURA SOFTWARE
+1. **BMS (Battery Management System):** Monitors State of Charge (SoC), pack voltage, and cell temperatures. Controls the high-voltage contactors.
+2. **OBC (On-Board Charger):** Simulates the connection to the AC grid, handling plug state and AC current limits.
+3. **Thermal Management ECU:** Controls the cooling pump and fans based on the battery's thermal state.
 
-Sistema operativo: FreeRTOS (CMSIS V2) con HAL STM32
+All ECUs run as independent, concurrent tasks managed by **FreeRTOS**, exchanging data via CAN loopback and OS Queues.
 
-Task previsti (in CubeMX configurare solo Name, Priority, Stack Size e Entry Function):
+---
 
-- ECU_BMS_Task       : priorità Normal,      stack 128 words, Entry Function: Start_ECU_BMS_Task
-- ECU_OBC_Task       : priorità AboveNormal, stack 128 words, Entry Function: Start_ECU_OBC_Task
-- ECU_Thermal_Task   : priorità Normal,      stack 128 words, Entry Function: Start_ECU_Thermal_Task
-- UDS_Diagnostic_Task: priorità High,        stack 256 words, Entry Function: Start_UDS_Diagnostic_Task
-- Debug_UART_Task    : priorità Low,         stack 256 words, Entry Function: Start_Debug_UART_Task
+## ✨ Key Features
 
-*(Nota: il "periodo" dei task verrà implementato via software nei file .c tramite la funzione `osDelay()`)*
+- **Real-Time Simulation:** Independent RTOS tasks simulate the physical behavior of charging (e.g., SoC curves, temperature rise, contactor delays).
+- **CAN Bus Communication:** ECUs broadcast periodic status frames (10ms to 100ms) over a simulated CAN bus (500 kbit/s).
+- **Automotive Diagnostics (UDS - ISO 14229):** Implements an event-driven UDS server capable of:
+  - Reading vehicle data (`ReadDataByIdentifier` - `0x22`) like VIN, SoC, and Temperatures.
+  - Diagnostic Session Control (`0x10`).
+  - ECU Hard Reset (`0x11`).
+- **Live Debug Dashboard:** A low-priority task aggregates the system state and streams a live, formatted dashboard via UART.
 
-Oggetti FreeRTOS:
+---
 
-- 1 Queue (profondità 16) per smistamento frame CAN in ricezione
-- 1 Binary Semaphore rilasciato dall’ISR CAN alla ricezione
-- 1 Mutex per accesso condiviso alla UART
+## 🛠️ Hardware Requirements
 
-## CONFIGURAZIONE CAN
+- **Board:** STM32F3DISCOVERY (STM32F303VCT6)
+- **Debugger:** On-board ST-LINK
+- **Serial Output:** USB-to-TTL Serial Adapter connected to `PA2` (TX) and `PA3` (RX) at 115200 baud.
 
-- Periferica: CAN
-- Modalità: Loopback
-- Baudrate: 500 kbit/s (Parametri timing calcolati tramite CubeMX in base al clock APB1)
-- ID standard a 11 bit
-- Filtri hardware configurati per smistamento per range di ID su FIFO0
+---
 
-## MAPPA ID CAN — FRAME PERIODICI
+## 🚀 How It Works (The Simulation Flow)
 
-0x100  BMS      SoC% (1 byte), Voltaggio Pack (2 byte), Corrente Pack (2 byte)   10ms
-0x101  BMS      Stato Contattori (1B), Temp Max Cella (1B), Flag Guasto (1B)     100ms
-0x200  OBC      Tensione Rete AC (2 byte), Corrente AC (2 byte)                  5ms
-0x201  OBC      Stato Cavo Connesso (1B), Limite Corrente Colonnina (1B)         5ms
-0x300  Thermal  Temp Liquido Raffreddamento (1B), RPM Pompa (1B), Ventole (1B)   100ms
+When the system boots:
+1. The **OBC** waits 5 seconds and simulates a plug-in event.
+2. The **BMS** receives the plug state via CAN, closes the High-Voltage contactors, and begins ramping up the battery voltage and SoC.
+3. As the battery charges, the cell temperature rises. Once it hits a critical threshold (35°C), the **Thermal ECU** detects this via CAN and activates the cooling water pump.
+4. Throughout the process, an external tester can send **UDS requests** to read the VIN or trigger an ECU reset.
 
-## MAPPA ID CAN — DIAGNOSTICA UDS
+### 🖥️ Serial Dashboard Output
+Connecting a serial terminal to the board outputs a real-time view of the entire vehicle network:
 
-0x7DF  Tester → ECU      Richiesta broadcast OBD-II
-0x7E0  Tester → BMS      Indirizzamento fisico (Diagnostica Batteria/Ricarica)
-0x7E8  BMS → Tester      Risposta positiva/negativa
-
-## SERVIZI UDS IMPLEMENTATI (ISO 14229)
-
-0x10  DiagnosticSessionControl
-- 0x01 defaultSession
-- 0x03 extendedDiagnosticSession
-
-0x22  ReadDataByIdentifier
-- DID 0xF190  VIN (17 byte, valore fisso “TESLAINTERN000001”)
-- DID 0x0100  State of Charge (SoC) % (1 byte)
-- DID 0x0101  Temperatura Massima Cella (1 byte)
-- DID 0x0102  Limite Corrente di Ricarica (1 byte)
-
-0x19  ReadDTCInformation (subfunction 0x02 — reportDTCByStatusMask)
-
-0x14  ClearDiagnosticInformation
-
-0x11  ECUReset (hardReset → NVIC_SystemReset())
-
-0x7F  Negative Response Code per servizi non supportati
-
-## GESTIONE DTC (DIAGNOSTIC TROUBLE CODES)
-
-Ogni DTC ha: codice (3 byte), status byte (confirmed/pending/stored),
-API set/clear/count.
-
-Tabella DTC focalizzata sulla Ricarica:
-P0A0A  HV System Isolation Fault            BMS rileva dispersione (simulata)
-P0D11  Charge Port Temp Sensor Fault        Temperatura presa > 90°C
-P0AA6  HV Contactor Stuck Open              I contattori BMS non si chiudono
-C1E12  OBC AC Input Overvoltage             Tensione AC > 250V
-B1234  Thermal Pump Malfunction             RPM Pompa = 0 durante la carica rapida
-
-## LOGICA DI SIMULAZIONE
-
-BMS (Battery Management System):
-
-- SoC sale da 20% a 80% lentamente.
-- Voltaggio pack sale proporzionalmente (es. 350V -> 400V).
-- Corrente di carica impostata dall'OBC.
-- DTC P0A0A generato casualmente o simulabile tramite comando UART.
-- Contattori chiusi quando il cavo è connesso.
-
-OBC (On-Board Charger):
-
-- Rileva inserimento cavo (variabile simulata che passa a 1).
-- Tensione di rete nominale a 230V (oscilla leggermente). Se supera 250V -> DTC C1E12.
-- Richiede la chiusura dei contattori al BMS.
-
-Thermal Management:
-
-- Temperatura sale durante la carica.
-- Se la temperatura cella > 40°C, la pompa aumenta gli RPM.
-- Se RPM Pompa == 0 mentre OBC eroga corrente, si genera il DTC B1234.
-
-## OUTPUT UART (ogni 200ms)
-
+```text
 # =================== EV CHARGING SIMULATOR ===================
 [BMS   ] SoC: 45% | Pack: 375V | Curr: 32A | Contactor: CLOSED
 [OBC   ] Grid: 232V AC | Plug: CONNECTED | Max Current: 32A
 [THERM ] Coolant: 35C | Pump: 2000 RPM | Fans: 30%
-[DTC   ] Active: 0 | Stored: 1 (P0AA6)
+[DTC   ] Active: 0 | Stored: NONE
+```
 
-## COMPORTAMENTO LED
+### 🚥 On-Board LED Indicators
+- **PE11 (Green):** RTOS Heartbeat (Toggles every 200ms)
+- **PE8 (Blue):** OBC Cable Connected
+- **PE9 (Red):** Thermal Alarm (Cell Temp > 50°C)
+- **PE10 (Orange):** Active Diagnostic Trouble Code (DTC)
 
-PE11  Verde    Lampeggio ogni 500ms (heartbeat sistema)
-PE10  Arancio  Acceso se almeno un DTC è attivo
-PE9   Rosso    Acceso se Temperatura Cella > 50°C (Allarme Termico)
-PE8   Blu      Acceso se Cavo di Ricarica Connesso (OBC State)
+---
 
-## VINCOLI IMPLEMENTATIVI
+## 🏗️ Software Architecture Highlights
 
-- Compilatore: arm-none-eabi-gcc con ottimizzazione -O2
-- Solo driver HAL (no LL)
-- Nessuna allocazione dinamica (no malloc/free)
-- Oggetti FreeRTOS statici (cb_mem/cb_size)
-- TX CAN con retry se mailbox piena
-- RX CAN: ISR rilascia semaforo, task router smista per range ID
-- UDS: solo Single Frame ISO 15765-2 (DLC <= 7)
+- **Interrupt-Driven RX:** CAN messages are received via hardware interrupts (ISR), keeping CPU usage low.
+- **Thread Safety:** ISRs offload payload parsing to a FreeRTOS Queue, unblocking a high-priority Router task via Semaphores. UART printing is protected by Mutexes.
+- **Scaling Factors:** Simulates physical values (like RPMs) using automotive scaling factors in standard `uint8_t` frames to optimize bus bandwidth.
 
-## FILE SORGENTE RICHIESTI
-
-Core/Src/main.c
-Core/Src/freertos.c
-Core/Src/can_driver.c      Core/Inc/can_driver.h
-Core/Src/uds.c             Core/Inc/uds.h
-Core/Src/ecu_bms.c         Core/Inc/ecu_bms.h
-Core/Src/ecu_obc.c         Core/Inc/ecu_obc.h
-Core/Src/ecu_thermal.c     Core/Inc/ecu_thermal.h
-README.md
-cubemx_config.md
+---
+*Developed as a technical showcase for Automotive Software Engineering.*
